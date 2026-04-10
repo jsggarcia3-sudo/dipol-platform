@@ -1,0 +1,174 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ═══════════════════════════════════════
+// USERS & AUTH
+// ═══════════════════════════════════════
+
+model User {
+  id           String    @id @default(uuid()) @db.Uuid
+  fullName     String    @map("full_name") @db.VarChar(120)
+  email        String?   @unique @db.VarChar(255)
+  username     String    @unique @db.VarChar(50)
+  passwordHash String    @map("password_hash") @db.VarChar(255)
+  role         Role      @default(AGENT)
+  unit         String?   @db.VarChar(100) // Unidad policial
+  rank         String?   @db.VarChar(50)  // Grado
+  isActive     Boolean   @default(true) @map("is_active")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  lastLogin    DateTime? @map("last_login") @db.Timestamptz
+
+  grades       Grade[]
+  certificates Certificate[]
+  auditLogs    AuditLog[]
+  sessions     Session[]
+
+  @@map("users")
+}
+
+enum Role {
+  ADMIN
+  INSTRUCTOR
+  AGENT
+}
+
+model Session {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  token        String   @unique @db.VarChar(500)
+  refreshToken String   @unique @map("refresh_token") @db.VarChar(500)
+  expiresAt    DateTime @map("expires_at") @db.Timestamptz
+  ipAddress    String?  @map("ip_address") @db.VarChar(45)
+  userAgent    String?  @map("user_agent") @db.VarChar(500)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+// ═══════════════════════════════════════
+// MODULES & QUESTIONS
+// ═══════════════════════════════════════
+
+model Module {
+  id          Int       @id @default(autoincrement())
+  code        String    @unique @db.VarChar(10) // M1, M2...
+  title       String    @db.VarChar(200)
+  description String?   @db.Text
+  sortOrder   Int       @map("sort_order")
+  isActive    Boolean   @default(true) @map("is_active")
+  minScore    Int       @default(70) @map("min_score")
+  timeLimit   Int       @default(600) @map("time_limit") // seconds
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  questions Question[]
+  grades    Grade[]
+
+  @@map("modules")
+}
+
+model Question {
+  id         Int        @id @default(autoincrement())
+  moduleId   Int        @map("module_id")
+  text       String     @db.Text
+  options    Json       // ["option A", "option B", "option C"]
+  correctIdx Int        @map("correct_idx")
+  difficulty Difficulty @default(MEDIUM)
+  isActive   Boolean    @default(true) @map("is_active")
+  createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz
+
+  module Module @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+
+  @@map("questions")
+}
+
+enum Difficulty {
+  EASY
+  MEDIUM
+  HARD
+}
+
+// ═══════════════════════════════════════
+// GRADES & EXAMS
+// ═══════════════════════════════════════
+
+model Grade {
+  id          Int      @id @default(autoincrement())
+  userId      String   @map("user_id") @db.Uuid
+  moduleId    Int      @map("module_id")
+  score       Decimal  @db.Decimal(5, 2)
+  attempt     Int      @default(1)
+  answers     Json?    // { questionId: selectedIdx, ... }
+  timeSpent   Int?     @map("time_spent") // seconds
+  tabSwitches Int      @default(0) @map("tab_switches")
+  ipAddress   String?  @map("ip_address") @db.VarChar(45)
+  startedAt   DateTime? @map("started_at") @db.Timestamptz
+  completedAt DateTime @default(now()) @map("completed_at") @db.Timestamptz
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  module Module @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, moduleId, attempt])
+  @@map("grades")
+}
+
+// ═══════════════════════════════════════
+// CERTIFICATES
+// ═══════════════════════════════════════
+
+model Certificate {
+  id               Int      @id @default(autoincrement())
+  userId           String   @map("user_id") @db.Uuid
+  issuedAt         DateTime @default(now()) @map("issued_at") @db.Timestamptz
+  pdfUrl           String?  @map("pdf_url") @db.VarChar(500)
+  avgScore         Decimal? @map("avg_score") @db.Decimal(5, 2)
+  modulesCompleted Int      @map("modules_completed")
+  verificationCode String   @unique @map("verification_code") @db.VarChar(20)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("certificates")
+}
+
+// ═══════════════════════════════════════
+// AUDIT LOG
+// ═══════════════════════════════════════
+
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  userId    String?  @map("user_id") @db.Uuid
+  action    String   @db.VarChar(50) // login, exam_start, exam_submit, etc.
+  details   Json?
+  ipAddress String?  @map("ip_address") @db.VarChar(45)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("audit_log")
+}
+
+// ═══════════════════════════════════════
+// LOGIN ATTEMPTS (Rate Limiting)
+// ═══════════════════════════════════════
+
+model LoginAttempt {
+  id        Int      @id @default(autoincrement())
+  username  String   @db.VarChar(50)
+  ipAddress String   @map("ip_address") @db.VarChar(45)
+  success   Boolean
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([username, createdAt])
+  @@index([ipAddress, createdAt])
+  @@map("login_attempts")
+}
