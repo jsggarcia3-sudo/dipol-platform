@@ -50,8 +50,16 @@ export async function POST(request: NextRequest) {
 
   const passwordHash = await hashPassword(parsed.data.password);
   const newUser = await prisma.user.create({
-    data: { ...parsed.data, password: undefined, passwordHash, role: parsed.data.role as Role },
-  });
+      data: {
+        fullName: parsed.data.fullName,
+        username: parsed.data.username,
+        email: parsed.data.email,
+        passwordHash,
+        role: parsed.data.role as Role,
+        unit: parsed.data.unit,
+        rank: parsed.data.rank,
+      },
+    });
 
   await prisma.auditLog.create({
     data: { userId: user.userId, action: "user_create", details: { newUserId: newUser.id, role: parsed.data.role } },
